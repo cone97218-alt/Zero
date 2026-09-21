@@ -210,10 +210,11 @@ function setupPanelSwipeGestures(panelEl) {
         isSwipingTabs = false;
         gestureDirection = null;
 
+        const swipeAction = state.swipeDownAction || 'close';
         activeScrollParent = findScrollParent(target, panelEl);
         const isOnNav = !!(target.closest && target.closest('.zero-tabs-nav'));
         const isAtTop = !activeScrollParent || activeScrollParent.scrollTop <= 2;
-        canPullDown = isOnNav || isAtTop;
+        canPullDown = (swipeAction !== 'none') && (isOnNav || isAtTop);
     };
 
     const onTouchMove = (e) => {
@@ -228,6 +229,11 @@ function setupPanelSwipeGestures(panelEl) {
             if (absX < 8 && absY < 8) return;
 
             if (absY > absX) {
+                const swipeAction = UiStateManager.get().swipeDownAction || 'close';
+                if (swipeAction === 'none') {
+                    isTracking = false;
+                    return;
+                }
                 // If user is scrolled down in a sub-list, check live scrollTop
                 if (activeScrollParent && activeScrollParent.scrollTop > 2) {
                     canPullDown = false;
@@ -282,7 +288,12 @@ function setupPanelSwipeGestures(panelEl) {
                     panelEl.style.transition = '';
                     panelEl.style.transform = '';
                     panelEl.style.opacity = '';
-                    closePanel();
+                    const swipeAction = UiStateManager.get().swipeDownAction || 'close';
+                    if (swipeAction === 'minimize') {
+                        WindowManager.minimize();
+                    } else {
+                        closePanel();
+                    }
                 }, 220);
             } else {
                 panelEl.style.transform = 'translate3d(0, 0, 0)';
@@ -1222,6 +1233,19 @@ function ensurePanel() {
                                          </label>
                                      </div>
 
+                                     <!-- 手机端下滑手势动作选项 -->
+                                     <div id="zero-setting-ui-swipe-down-action-wrap" style="display: flex; align-items: center; justify-content: space-between; gap: 20px; border-top: 1px dashed rgba(255,255,255,0.06); padding-top: 12px; margin-top: 4px; transition: opacity 0.2s ease;">
+                                         <div style="flex: 1;">
+                                             <strong style="display: block; font-size: 12px; font-weight: 600; color: var(--SmartThemeBodyColor); margin-bottom: 2px;">下滑手势操作</strong>
+                                             <span style="display: block; font-size: 11px; color: var(--SmartThemeEmColor, #999); line-height: 1.4;">设置预设面板与快照面板在顶部向下滑动时的响应行为：</span>
+                                         </div>
+                                         <select id="zero-setting-ui-swipe-down-action" class="interactable" style="padding: 4px 8px; background: var(--SmartThemeChatTintColor); color: inherit; border: 1px solid var(--SmartThemeBorderColor); border-radius: 4px; font-size: 12px; cursor: pointer;">
+                                             <option value="close">下滑关闭面板 (默认)</option>
+                                             <option value="minimize">下滑最小化为悬浮球</option>
+                                             <option value="none">关闭下滑手势 (仅保留左右滑动)</option>
+                                         </select>
+                                     </div>
+
                                     <!-- 快照弹窗所占比例 -->
                                     <div style="display: flex; flex-direction: column; gap: 6px; border-top: 1px dashed rgba(255,255,255,0.06); padding-top: 12px; margin-top: 4px;">
                                         <div style="display: flex; align-items: center; justify-content: space-between; gap: 20px;">
@@ -2113,7 +2137,14 @@ function ensurePanel() {
     $('body').off('change', '#zero-setting-ui-swipe-gestures').on('change', '#zero-setting-ui-swipe-gestures', function() {
         const checked = $(this).is(':checked');
         UiStateManager.save({ enableSwipeGestures: checked });
+        $('#zero-setting-ui-swipe-down-action-wrap').css('opacity', checked ? '1' : '0.5').find('#zero-setting-ui-swipe-down-action').prop('disabled', !checked);
         toastr.success(checked ? '已开启手势滑动操作适配' : '已关闭手势滑动操作适配');
+    });
+
+    $('body').off('change', '#zero-setting-ui-swipe-down-action').on('change', '#zero-setting-ui-swipe-down-action', function() {
+        const val = $(this).val();
+        UiStateManager.save({ swipeDownAction: val });
+        toastr.success('下滑手势操作已更新');
     });
 
     $('body').off('change', '#zero-setting-ui-modal-style').on('change', '#zero-setting-ui-modal-style', function() {
@@ -3304,7 +3335,10 @@ export function renderSettingsTab() {
     $('#zero-setting-ui-show-win-min-btn').prop('checked', windowState.showWinMinimizeBtn !== false && state.showWinMinimizeBtn !== false);
     $('#zero-setting-ui-ball-autohide').prop('checked', state.enableBallAutoHide !== false);
     $('#zero-setting-ui-show-stream-btn').prop('checked', state.showStreamBtn !== false);
-    $('#zero-setting-ui-swipe-gestures').prop('checked', state.enableSwipeGestures !== false);
+    const enableSwipe = state.enableSwipeGestures !== false;
+    $('#zero-setting-ui-swipe-gestures').prop('checked', enableSwipe);
+    $('#zero-setting-ui-swipe-down-action').val(state.swipeDownAction || 'close');
+    $('#zero-setting-ui-swipe-down-action-wrap').css('opacity', enableSwipe ? '1' : '0.5').find('#zero-setting-ui-swipe-down-action').prop('disabled', !enableSwipe);
     const scale = state.snapshotModalScale || 80;
     $('#zero-setting-ui-modal-scale').val(scale);
     $('#zero-setting-ui-modal-scale-val').text(`${scale}%`);

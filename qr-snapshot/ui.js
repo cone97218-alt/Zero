@@ -1328,10 +1328,11 @@ function setupSwipeGestures(modalEl, overlayEl, tabBarEl, contentEl, panels, pre
         isSwipingTabs = false;
         gestureDirection = null;
 
+        const swipeAction = state.swipeDownAction || 'close';
         activeScrollParent = findScrollParent(target, contentEl || modalEl);
         initialScrollTop = activeScrollParent ? activeScrollParent.scrollTop : (contentEl ? contentEl.scrollTop : 0);
         const isOnHandleOrHeader = !!(target.closest && target.closest('.zero-header, .zero-tabs'));
-        canPullDown = isOnHandleOrHeader || (initialScrollTop <= 2);
+        canPullDown = (swipeAction !== 'none') && (isOnHandleOrHeader || (initialScrollTop <= 2));
     };
 
     const onTouchMove = (e) => {
@@ -1345,8 +1346,14 @@ function setupSwipeGestures(modalEl, overlayEl, tabBarEl, contentEl, panels, pre
             const absY = Math.abs(dy);
             if (absX < 8 && absY < 8) return;
 
+            const swipeAction = UiStateManager.get().swipeDownAction || 'close';
+
             if (dismissDir === 'bottom' || dismissDir === 'top') {
                 if (absY > absX) {
+                    if (swipeAction === 'none') {
+                        isTracking = false;
+                        return;
+                    }
                     if (activeScrollParent && activeScrollParent.scrollTop > 2) {
                         canPullDown = false;
                     }
@@ -1366,6 +1373,10 @@ function setupSwipeGestures(modalEl, overlayEl, tabBarEl, contentEl, panels, pre
                 }
             } else if (dismissDir === 'left' || dismissDir === 'right') {
                 if (absX > absY) {
+                    if (swipeAction === 'none') {
+                        isTracking = false;
+                        return;
+                    }
                     if ((dismissDir === 'left' && dx < 0) || (dismissDir === 'right' && dx > 0)) {
                         gestureDirection = 'horizontal-dismiss';
                         isDraggingDismiss = true;
@@ -1435,7 +1446,12 @@ function setupSwipeGestures(modalEl, overlayEl, tabBarEl, contentEl, panels, pre
             }
 
             if (shouldDismiss) {
-                closeUI();
+                const swipeAction = UiStateManager.get().swipeDownAction || 'close';
+                if (swipeAction === 'minimize') {
+                    minimizeSnapshotUI();
+                } else {
+                    closeUI();
+                }
                 setTimeout(() => {
                     modalEl.style.transition = '';
                     if (overlayEl) overlayEl.style.transition = '';
