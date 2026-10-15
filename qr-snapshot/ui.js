@@ -185,6 +185,9 @@ function entryHTML(p, cachedActions = null, isPinned = false) {
     if (actions.includes('pin')) {
         actionBtnsHtml += `<button class="zero-icon-btn zero-inline-action${isPinned ? ' pinned' : ''}" data-action="pin" title="${isPinned ? '取消组内置顶' : '组内置顶'}" style="${isPinned ? 'color: var(--SmartThemeQuoteColor);' : ''}"><i class="fa-solid fa-thumbtack"></i></button>`;
     }
+    if (actions.includes('clone')) {
+        actionBtnsHtml += `<button class="zero-icon-btn zero-inline-action" data-action="clone" title="复制条目"><i class="fa-solid fa-clone"></i></button>`;
+    }
     if (actions.includes('inject-var')) {
         actionBtnsHtml += `<button class="zero-icon-btn zero-inline-action" data-action="inject-var" title="注入变量包裹"><i class="fa-solid fa-code"></i></button>`;
     }
@@ -311,11 +314,12 @@ function getOffscreenTransform(state) {
 }
 
 let _globalOutsideClickListener = null;
+let _nativeEditorOpen = false;
 
 function enableClickOutside() {
     disableClickOutside();
     _globalOutsideClickListener = (e) => {
-        if (!_isOpen || !modal) return;
+        if (!_isOpen || !modal || _nativeEditorOpen) return;
 
         // Prevent immediate close on the same gesture that opened the modal (200ms grace window)
         if (Date.now() - _lastToggleTime < 200) return;
@@ -344,6 +348,10 @@ function enableClickOutside() {
             el?.id === 'zero-collect-modal' ||
             el?.id === 'zero-migration-modal' ||
             el?.id === 'zero-compare-modal' ||
+            el?.id === 'openai_prompt_manager_popup' ||
+            (typeof el?.id === 'string' && el.id.includes('prompt_manager_popup')) ||
+            el?.classList?.contains?.('openDrawer') ||
+            el?.classList?.contains?.('completion_prompt_manager_popup') ||
             el?.classList?.contains?.('zero-migration-overlay') ||
             el?.classList?.contains?.('zero-compare-overlay') ||
             el?.classList?.contains?.('zero-modal') ||
@@ -388,7 +396,12 @@ function enableClickOutside() {
             target.closest('#zero-compare-modal') ||
             target.closest('.zero-migration-overlay') ||
             target.closest('.zero-compare-overlay') ||
-            target.closest('#toast-container')
+            target.closest('#toast-container') ||
+            target.closest('#openai_prompt_manager_popup') ||
+            target.closest('[id*="prompt_manager_popup"]') ||
+            target.closest('.completion_prompt_manager_popup') ||
+            target.closest('#dialogue_popup') ||
+            target.closest('.drawer-close')
         )) {
             return;
         }
@@ -549,6 +562,7 @@ export function initSnapshotUI() {
         overlay.className = 'zero-overlay';
 
         overlay.addEventListener('click', (e) => {
+            if (_nativeEditorOpen) return;
             if (Date.now() - lastSnapshotRestoreTime < 350) return;
             if (e.target === overlay) {
                 closeUI();
@@ -591,6 +605,7 @@ export function restoreSnapshotUI() {
 }
 
 export async function openUI() {
+    _nativeEditorOpen = false;
     const now = Date.now();
     if (now - _lastToggleTime < 150) return;
     _lastToggleTime = now;
@@ -724,6 +739,7 @@ export function toggleUI(forceState) {
 }
 
 export function closeUI() {
+    if (_nativeEditorOpen) return;
     disableClickOutside();
     const now = Date.now();
     if (now - _lastToggleTime < 150 && !_isOpen) return;
@@ -1672,6 +1688,8 @@ function setupEntriesDelegation(panel) {
             if (action.dataset.action === 'pin') {
                 PinnedManager.togglePin(_currentPreset.name, id);
                 renderEntries(panel, _currentPreset, _currentModal);
+            } else if (action.dataset.action === 'clone') {
+                cloneEntryPrompt(prompt, panel);
             } else if (action.dataset.action === 'folder') {
                 const groups = GroupManager.get(_currentPreset.name);
                 if (groups.length === 0) { toastr.info('请先在「分组管理」中创建分组'); return; }
@@ -1757,6 +1775,49 @@ function setupEntriesDelegation(panel) {
     panel.addEventListener('touchend', () => clearTimeout(lpTimer));
 }
 
+async function cloneEntryPrompt(prompt, panel) {
+    if (!prompt || !_currentPreset) return;
+    try {
+        const { performSingleClone } = await import('../preset-manager/stitch.js');
+        const clone = await performSingleClone(prompt, _currentPreset.name);
+        if (clone) {
+            toastr.success(`已复制条目：${clone.name || clone.identifier}`);
+            if (_currentPreset && Array.isArray(_currentPreset.prompts)) {
+                const pIdx = _currentPreset.prompts.findIndex(p => p.identifier === prompt.identifier);
+                if (pIdx !== -1) {
+                    _currentPreset.prompts.splice(pIdx + 1, 0, clone);
+                } else {
+                    _currentPreset.prompts.push(clone);
+                }
+            }
+            if (_promptMap) {
+                _promptMap.set(String(clone.identifier), clone);
+                _promptMap.set(clone.identifier, clone);
+                if (clone.name) _promptMap.set(String(clone.name), clone);
+            }
+            if (_currentPanels) {
+                markPanelsDirty(_currentPanels, 'entries');
+            }
+
+            const targetPanel = panel || (_currentPanels && _currentPanels['entries']) || document.querySelector('.zero-panel[data-tab="entries"], .zero-panel.active');
+            const targetModal = _currentModal || modal || document.querySelector('.zero-modal');
+            const contentEl = targetModal?.querySelector('.zero-content');
+            const prevScroll = contentEl ? contentEl.scrollTop : 0;
+
+            if (targetPanel && targetModal) {
+                renderEntries(targetPanel, _currentPreset, targetModal);
+                if (contentEl) {
+                    requestAnimationFrame(() => {
+                        contentEl.scrollTop = prevScroll;
+                    });
+                }
+            }
+        }
+    } catch (err) {
+        console.error('[Zero] Clone entry failed:', err);
+    }
+}
+
 function showEntryContextMenu(panel, entry, prompt) {
     const modalId = 'zero-entry-context-menu-modal';
     $(`#${modalId}`).remove();
@@ -1773,6 +1834,11 @@ function showEntryContextMenu(panel, entry, prompt) {
                 <div class="zero-ctx-item interactable" data-act="pin" style="padding: 10px 12px; font-size: 13px; border-radius: 6px; cursor: pointer; display: flex; align-items: center; gap: 10px; background: rgba(255,255,255,0.04);">
                     <i class="fa-solid fa-thumbtack" style="color: var(--SmartThemeQuoteColor); width: 16px;"></i>
                     <span>${isPinned ? '取消组内置顶' : '组内置顶'}</span>
+                </div>
+
+                <div class="zero-ctx-item interactable" data-act="clone" style="padding: 10px 12px; font-size: 13px; border-radius: 6px; cursor: pointer; display: flex; align-items: center; gap: 10px; background: rgba(255,255,255,0.04);">
+                    <i class="fa-solid fa-clone" style="color: var(--SmartThemeQuoteColor); width: 16px;"></i>
+                    <span>复制条目</span>
                 </div>
 
                 <div class="zero-ctx-item interactable" data-act="inject-var" style="padding: 10px 12px; font-size: 13px; border-radius: 6px; cursor: pointer; display: flex; align-items: center; gap: 10px; background: rgba(255,255,255,0.04);">
@@ -1826,6 +1892,8 @@ function showEntryContextMenu(panel, entry, prompt) {
         if (act === 'pin') {
             PinnedManager.togglePin(_currentPreset.name, prompt.identifier);
             renderEntries(panel, _currentPreset, _currentModal);
+        } else if (act === 'clone') {
+            cloneEntryPrompt(prompt, panel);
         } else if (act === 'inject-var') {
             import('../preset-manager/utils.js').then(m => {
                 m.showInjectVariableModal(prompt, _currentPreset.name, (freshPreset) => {
@@ -4102,7 +4170,19 @@ async function openNativeEditor(identifier) {
         promptManager.clearEditForm();
         promptManager.clearInspectForm();
         promptManager.loadPromptIntoEditForm(prompt);
-        
+
+        // Mark native editor as active and pause outside-click listener immediately
+        _nativeEditorOpen = true;
+        disableClickOutside();
+
+        // Save current scroll position of Camera Panel
+        const contentEl = modal?.querySelector('.zero-content');
+        const savedScroll = contentEl ? contentEl.scrollTop : 0;
+        try {
+            const activeTab = UiStateManager.get().activeTab || 'editor';
+            UiStateManager.saveScrollPos(activeTab, savedScroll);
+        } catch (_) {}
+
         // Hide Zero overlay from layout completely (display: none) to eliminate
         // layout recalculations and animation stutter while ST native drawer opens
         if (overlay) {
@@ -4116,85 +4196,176 @@ async function openNativeEditor(identifier) {
         const popupId = prefix + 'prompt_manager_popup';
         const popup = document.getElementById(popupId) || document.getElementById('openai_prompt_manager_popup');
 
-        if (popup) {
-            const observer = new MutationObserver(() => {
-                // React instantly when the closing animation starts (openDrawer class removed)
-                if (!popup.classList.contains('openDrawer')) {
-                    observer.disconnect();
+        let isRestored = false;
+        let observer = null;
 
-                    // 1. Instantly restore Zero overlay (0ms latency!)
-                    if (overlay) {
-                        overlay.style.display = 'flex';
-                        overlay.style.opacity = '1';
-                        overlay.style.pointerEvents = 'auto';
-                    }
+        const restoreZeroModal = () => {
+            if (isRestored) return;
+            isRestored = true;
+            _nativeEditorOpen = false;
+            _isOpen = true;
 
-                    // 2. Synchronously sync memory & save to preset data
-                    try {
-                        const ctx = SillyTavern.getContext();
-                        const pm = ctx.getPresetManager?.('openai');
-                        const updatedPrompt = (typeof promptManager.getPromptById === 'function' && promptManager.getPromptById(identifier)) ||
-                            (Array.isArray(promptManager.prompts) && promptManager.prompts.find(x => x.identifier === identifier));
+            if (overlay && modal) {
+                const state = UiStateManager.get();
+                applySnapshotModalGeometry(modal, overlay, state);
 
-                        if (pm && updatedPrompt) {
-                            const presetName = pm.getSelectedPresetName();
-                            const presetObj = pm.getCompletionPresetByName(presetName);
-                            if (presetObj && Array.isArray(presetObj.prompts)) {
-                                const targetP = presetObj.prompts.find(x => x.identifier === identifier) ||
-                                    presetObj.prompts.find(x => x.name === updatedPrompt.name || x.identifier === updatedPrompt.name);
-                                if (targetP) {
-                                    targetP.content = updatedPrompt.content;
-                                    targetP.name = updatedPrompt.name;
-                                    targetP.role = updatedPrompt.role;
-                                }
-                            }
+                overlay.style.display = 'flex';
+                overlay.classList.add('open');
+                modal.classList.add('open');
+                overlay.style.visibility = 'visible';
+                modal.style.visibility = 'visible';
+                modal.style.transform = 'translate3d(0, 0, 0) scale(1)';
+                modal.style.opacity = '1';
+                overlay.style.opacity = '1';
+                overlay.style.background = 'transparent';
+                overlay.style.backgroundColor = 'transparent';
+                overlay.style.pointerEvents = 'none';
+                modal.style.pointerEvents = 'auto';
+
+                const cEl = modal.querySelector('.zero-content');
+                if (cEl) {
+                    cEl.scrollTop = savedScroll;
+                    requestAnimationFrame(() => {
+                        if (cEl) cEl.scrollTop = savedScroll;
+                    });
+                }
+            }
+
+            // Re-enable outside click listener after a small delay to avoid catching current pointerup/click
+            setTimeout(() => {
+                if (_isOpen && !_nativeEditorOpen) {
+                    enableClickOutside();
+                }
+            }, 300);
+        };
+
+        const syncData = () => {
+            // Synchronously sync memory & save to preset data
+            try {
+                const ctx = SillyTavern.getContext();
+                const pm = ctx.getPresetManager?.('openai');
+                const updatedPrompt = (typeof promptManager.getPromptById === 'function' && promptManager.getPromptById(identifier)) ||
+                    (Array.isArray(promptManager.prompts) && promptManager.prompts.find(x => x.identifier === identifier));
+
+                if (pm && updatedPrompt) {
+                    const presetName = pm.getSelectedPresetName();
+                    const presetObj = pm.getCompletionPresetByName(presetName);
+                    if (presetObj && Array.isArray(presetObj.prompts)) {
+                        const targetP = presetObj.prompts.find(x => x.identifier === identifier) ||
+                            presetObj.prompts.find(x => x.name === updatedPrompt.name || x.identifier === updatedPrompt.name);
+                        if (targetP) {
+                            targetP.content = updatedPrompt.content;
+                            targetP.name = updatedPrompt.name;
+                            targetP.role = updatedPrompt.role;
                         }
-
-                        // Persist to disk asynchronously in background without causing UI reflow
-                        if (typeof ctx.saveSettingsDebounced === 'function') {
-                            ctx.saveSettingsDebounced();
-                        }
-
-                        // Invalidate cache and reload memory models instantly
-                        PresetManager.invalidate();
-                        PresetManager.load().then(freshPreset => {
-                            if (freshPreset) {
-                                _currentPreset = freshPreset;
-                                _promptMap = new Map(freshPreset.prompts.map(p => [p.identifier, p]));
-
-                                // Update entry name in DOM in-place if changed
-                                const updatedP = _promptMap.get(identifier);
-                                if (updatedP && overlay) {
-                                    const entryEl = overlay.querySelector(`.zero-entry[data-id="${esc(identifier)}"]`);
-                                    if (entryEl) {
-                                        const nameEl = entryEl.querySelector('.zero-entry-name');
-                                        if (nameEl) nameEl.textContent = updatedP.name || updatedP.identifier;
-                                    }
-                                }
-                                if (_currentPanels) markPanelsDirty(_currentPanels, UiStateManager.get().activeTab || 'entries');
-                            }
-                        }).catch(e => console.error('[Zero] load after native edit:', e));
-                    } catch (err) {
-                        console.error('[Zero] memory sync after native edit:', err);
                     }
                 }
+
+                // Persist to disk asynchronously in background without causing UI reflow
+                if (typeof ctx.saveSettingsDebounced === 'function') {
+                    ctx.saveSettingsDebounced();
+                }
+
+                // Invalidate cache and reload memory models instantly
+                PresetManager.invalidate();
+                PresetManager.load().then(freshPreset => {
+                    if (freshPreset) {
+                        _currentPreset = freshPreset;
+                        _promptMap = new Map(freshPreset.prompts.map(p => [p.identifier, p]));
+
+                        // Update entry in DOM in-place if changed
+                        const updatedP = _promptMap.get(identifier);
+                        if (updatedP && overlay) {
+                            // Update in editor tab
+                            const editRow = overlay.querySelector(`.zero-edit-row[data-id="${esc(identifier)}"]`);
+                            if (editRow) {
+                                const nameEl = editRow.querySelector('.zero-editor-name');
+                                if (nameEl) nameEl.textContent = updatedP.name || updatedP.identifier;
+                                const statusEl = editRow.querySelector('.zero-diff-status');
+                                if (statusEl) {
+                                    statusEl.className = 'zero-diff-status ' + (updatedP.enabled ? 'on' : 'off');
+                                    statusEl.textContent = updatedP.enabled ? 'ON' : 'OFF';
+                                }
+                                if (nameEl) {
+                                    nameEl.className = 'zero-editor-name' + (updatedP.enabled ? '' : ' disabled');
+                                }
+                            }
+                            // Update in entries tab
+                            const entryEl = overlay.querySelector(`.zero-entry[data-id="${esc(identifier)}"]`);
+                            if (entryEl) {
+                                const nameEl = entryEl.querySelector('.zero-entry-name');
+                                if (nameEl) nameEl.textContent = updatedP.name || updatedP.identifier;
+                            }
+                        }
+                        if (_currentPanels) markPanelsDirty(_currentPanels, UiStateManager.get().activeTab || 'editor');
+
+                        // Ensure scroll position remains preserved after data load
+                        const cEl = modal?.querySelector('.zero-content');
+                        if (cEl) {
+                            cEl.scrollTop = savedScroll;
+                            requestAnimationFrame(() => {
+                                if (cEl) cEl.scrollTop = savedScroll;
+                            });
+                        }
+                    }
+                }).catch(e => console.error('[Zero] load after native edit:', e));
+            } catch (err) {
+                console.error('[Zero] memory sync after native edit:', err);
+            }
+        };
+
+        if (popup) {
+            let wasOpen = popup.classList.contains('openDrawer');
+            observer = new MutationObserver(() => {
+                const isOpen = popup.classList.contains('openDrawer') && popup.style.display !== 'none';
+                if (isOpen) {
+                    wasOpen = true;
+                } else if (wasOpen && !isOpen) {
+                    if (observer) observer.disconnect();
+                    restoreZeroModal();
+                    syncData();
+                }
             });
-            observer.observe(popup, { attributes: true, attributeFilter: ['class'] });
+            observer.observe(popup, { attributes: true, attributeFilter: ['class', 'style'] });
+
+            // Also attach fallback listeners to close/save buttons
+            const closeBtns = [
+                document.getElementById(prefix + 'prompt_manager_popup_close_button'),
+                document.getElementById(prefix + 'prompt_manager_popup_entry_form_close'),
+                document.getElementById(prefix + 'prompt_manager_popup_entry_form_save'),
+                document.getElementById('openai_prompt_manager_popup_close_button'),
+                document.getElementById('openai_prompt_manager_popup_entry_form_close'),
+                document.getElementById('openai_prompt_manager_popup_entry_form_save')
+            ].filter(Boolean);
+
+            const onBtnClick = () => {
+                setTimeout(() => {
+                    if (observer) observer.disconnect();
+                    restoreZeroModal();
+                    syncData();
+                }, 50);
+            };
+            closeBtns.forEach(btn => btn.addEventListener('click', onBtnClick, { once: true }));
         } else {
             console.warn('[Zero] Could not find native popup:', popupId);
-            if (overlay) {
-                overlay.style.display = 'flex';
-                overlay.style.opacity = '1';
-                overlay.style.pointerEvents = 'auto';
-            }
+            restoreZeroModal();
         }
     } catch (e) {
         console.error('[Zero] openNativeEditor failed:', e);
         toastr.error('无法打开编辑器');
-        if (overlay) {
+        _nativeEditorOpen = false;
+        if (overlay && modal) {
             overlay.style.display = 'flex';
+            overlay.classList.add('open');
+            modal.classList.add('open');
+            overlay.style.visibility = 'visible';
+            modal.style.visibility = 'visible';
+            modal.style.transform = 'translate3d(0, 0, 0) scale(1)';
+            modal.style.opacity = '1';
             overlay.style.opacity = '1';
-            overlay.style.pointerEvents = 'auto';
+            overlay.style.pointerEvents = 'none';
+            modal.style.pointerEvents = 'auto';
+            enableClickOutside();
         }
     }
 }

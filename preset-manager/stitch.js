@@ -1,5 +1,5 @@
 import { getPresetPrompts, escapeHtml, debounce, savePresetWithoutRegexToast, getPresetRegexScripts, showBindRegexModal, syncBoundRegexOnPromptToggle, migrateBoundRegexes } from './utils.js';
-import { HistoryManager, UiStateManager, GroupManager, OpLogManager } from '../qr-snapshot/state.js';
+import { HistoryManager, UiStateManager, GroupManager, OpLogManager, PresetManager } from '../qr-snapshot/state.js';
 import { matchStitch, highlightText as highlightTextUtil } from '../qr-snapshot/search-util.js';
 
 export let stitch_batch_mode = false;
@@ -899,13 +899,6 @@ export async function performSingleClone(item, presetName) {
             preset.prompts[newId] = clone;
         }
 
-        // Inherit original item's group
-        const groups = GroupManager.get(presetName);
-        const originalGroup = groups.find(g => g.ids.includes(originalId));
-        if (originalGroup) {
-            GroupManager.assign(presetName, originalGroup.id, [newId]);
-        }
-
         if (preset.prompt_order) {
             const updateOrder = (order) => {
                 const idx = order.findIndex(p => {
@@ -934,26 +927,66 @@ export async function performSingleClone(item, presetName) {
         }
 
         const isActive = manager.getSelectedPresetName() === presetName;
-        
-        const idx = _cachedStitchPrompts.findIndex(p => p.identifier === originalId);
-        if (idx !== -1) {
-            _cachedStitchPrompts.splice(idx + 1, 0, clone);
-        } else {
-            _cachedStitchPrompts.push(clone);
+
+        // Sync to live promptManager in-memory if active preset
+        const promptManager = PresetManager.getPromptManager?.();
+        if (isActive && promptManager) {
+            if (Array.isArray(promptManager.prompts)) {
+                promptManager.prompts.push(clone);
+            }
+            if (typeof promptManager.getPromptOrderForCharacter === 'function') {
+                const promptOrder = promptManager.getPromptOrderForCharacter(promptManager.activeCharacter);
+                if (Array.isArray(promptOrder)) {
+                    const idx = promptOrder.findIndex(p => {
+                        const id = (p && typeof p === 'object') ? p.identifier : p;
+                        return id === originalId;
+                    });
+                    const newOrderItem = (promptOrder[0] && typeof promptOrder[0] === 'object') ? { identifier: newId, enabled: false } : newId;
+                    if (idx !== -1) {
+                        promptOrder.splice(idx + 1, 0, newOrderItem);
+                    } else {
+                        promptOrder.push(newOrderItem);
+                    }
+                }
+            }
         }
-        renderStitchList(false);
+
+        // Inherit original item's group
+        const groups = GroupManager.get(presetName);
+        const originalGroup = groups.find(g => g.ids.includes(originalId));
+        if (originalGroup) {
+            GroupManager.assign(presetName, originalGroup.id, [newId]);
+        }
+        
+        if (_cachedStitchPrompts) {
+            const idx = _cachedStitchPrompts.findIndex(p => p.identifier === originalId);
+            if (idx !== -1) {
+                _cachedStitchPrompts.splice(idx + 1, 0, clone);
+            } else {
+                _cachedStitchPrompts.push(clone);
+            }
+            renderStitchList(false);
+        }
+
+        OpLogManager.add(presetName, 'clone', '复制条目', clone.name, `由条目「${item.name || item.identifier}」复制`);
 
         savePresetWithoutRegexToast(manager, presetName, preset, { skipUpdate: !isActive }).then(async () => {
             await syncBoundRegexOnPromptToggle(null, presetName);
             if (isActive && typeof manager.loadPreset === 'function') {
-                return savePresetWithoutRegexToast(manager, presetName, null, { loadOnly: true });
+                await savePresetWithoutRegexToast(manager, presetName, null, { loadOnly: true });
             }
+            PresetManager.invalidate();
         }).catch(err => {
             console.error('[Zero] Background save/load failed in performSingleClone:', err);
         });
+
+        window.dispatchEvent(new CustomEvent('zero-content-updated', { detail: { presetName, itemName: clone.name } }));
+
+        return clone;
     } catch (err) {
         console.error('[Zero] Single clone failed:', err);
         toastr.error('复制失败: ' + err.message);
+        throw err;
     }
 }
 

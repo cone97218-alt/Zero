@@ -1083,8 +1083,16 @@ export const GroupManager = {
                     const promptOrder = promptManager.getPromptOrderForCharacter(promptManager.activeCharacter) || [];
                     promptOrder.forEach(e => { if (e?.identifier) validPromptIds.add(e.identifier); });
                 }
+                if (promptManager && Array.isArray(promptManager.prompts)) {
+                    promptManager.prompts.forEach(p => { if (p?.identifier) validPromptIds.add(p.identifier); });
+                }
                 if (preset && Array.isArray(preset.prompts)) {
                     preset.prompts.forEach(p => { if (p?.identifier) validPromptIds.add(p.identifier); });
+                } else if (preset && preset.prompts && typeof preset.prompts === 'object') {
+                    Object.values(preset.prompts).forEach(p => { if (p?.identifier) validPromptIds.add(p.identifier); });
+                }
+                if (_preset && Array.isArray(_preset.prompts)) {
+                    _preset.prompts.forEach(p => { if (p?.identifier) validPromptIds.add(p.identifier); });
                 }
                 Array.from(validPromptIds).forEach((id, idx) => promptOrderMap.set(id, idx));
 

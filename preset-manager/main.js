@@ -799,6 +799,9 @@ function ensurePanel() {
                                         <input type="checkbox" class="zero-snapshot-action-cb interactable" value="pin"> <i class="fa-solid fa-thumbtack" style="color: var(--SmartThemeQuoteColor);"></i> 组内置顶
                                     </label>
                                     <label style="display: flex; align-items: center; gap: 4px; font-size: 12px; cursor: pointer; user-select: none;">
+                                        <input type="checkbox" class="zero-snapshot-action-cb interactable" value="clone"> <i class="fa-solid fa-clone" style="color: var(--SmartThemeQuoteColor);"></i> 复制条目
+                                    </label>
+                                    <label style="display: flex; align-items: center; gap: 4px; font-size: 12px; cursor: pointer; user-select: none;">
                                         <input type="checkbox" class="zero-snapshot-action-cb interactable" value="inject-var"> <i class="fa-solid fa-code" style="color: var(--SmartThemeQuoteColor);"></i> 注入变量
                                     </label>
                                     <label style="display: flex; align-items: center; gap: 4px; font-size: 12px; cursor: pointer; user-select: none;">
